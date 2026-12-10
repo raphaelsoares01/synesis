@@ -1,12 +1,10 @@
-import Image from "next/image";
-import Hero from "@/components/Hero";
 import About from "@/components/About";
+import Landing from "@/components/Landing";
 
 export default function Home() {
   return (
-    <>
-      <Hero />
+    <Landing>
       <About />
-    </>
+    </Landing>
   );
 }

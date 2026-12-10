@@ -36,7 +36,11 @@ function chooseQuote(previousText: string | null): Quote {
   return availableQuotes[Math.floor(Math.random() * availableQuotes.length)];
 }
 
-export default function Hero() {
+export default function Hero({
+  onIntroComplete,
+}: {
+  onIntroComplete: () => void;
+}) {
   const [quote, setQuote] = useState<Quote | null>(null);
   const [phase, setPhase] = useState<AnimationPhase>("idle");
   const selectedQuote = useRef<Quote | null>(null);
@@ -94,21 +98,28 @@ export default function Hero() {
 
   useEffect(() => {
     if (!selectedQuote.current) {
-      const previousText = window.localStorage.getItem(
-        LAST_QUOTE_STORAGE_KEY,
-      );
-      selectedQuote.current = chooseQuote(previousText);
-      window.localStorage.setItem(
-        LAST_QUOTE_STORAGE_KEY,
-        selectedQuote.current.text,
-      );
+      try {
+        const previousText = window.localStorage.getItem(LAST_QUOTE_STORAGE_KEY);
+        selectedQuote.current = chooseQuote(previousText);
+        window.localStorage.setItem(
+          LAST_QUOTE_STORAGE_KEY,
+          selectedQuote.current.text,
+        );
+      } catch {
+        selectedQuote.current ??= chooseQuote(null);
+      }
     }
 
     const currentQuote = selectedQuote.current;
     setQuote(currentQuote);
 
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const completeIntro = () => {
       setPhase("complete");
+      onIntroComplete();
+    };
+
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      completeIntro();
       return;
     }
 
@@ -122,7 +133,7 @@ export default function Hero() {
       typingDuration,
     );
     const completeTimeout = window.setTimeout(
-      () => setPhase("complete"),
+      completeIntro,
       typingDuration + ZOOM_ANIMATION_MS,
     );
 
@@ -130,7 +141,7 @@ export default function Hero() {
       window.clearTimeout(zoomTimeout);
       window.clearTimeout(completeTimeout);
     };
-  }, []);
+  }, [onIntroComplete]);
 
   const words = quote?.text.split(/\s+/) ?? [];
 
