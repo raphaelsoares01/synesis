@@ -9,7 +9,7 @@
   min-height: 100svh;
   place-items: center;
   padding: 1.5rem 1rem;
-  background: radial-gradient(ellipse at 50% 60%, #f7ebee 0%, transparent 61%), #faf4f2;
+  background: var(--background, #FAF5E8);
   color: var(--ink);
   font-family: var(--font-geist-sans), Arial, sans-serif;
   font-size: clamp(0.875rem, 1.7svh, 1rem);

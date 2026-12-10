@@ -38,7 +38,7 @@ const copy = {
 
 const iconSources = {
   "logo.svg": "",
-  "user.svg": "",
+  "user.svg": "/icons/user.svg",
   "mail.svg": "/icons/mail.svg",
   "lock.svg": "/icons/lock.svg",
   "eye.svg": "/icons/eye.svg",
