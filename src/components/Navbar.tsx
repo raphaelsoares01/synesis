@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 export default function Navbar({ visible }: { visible: boolean }) {
   return (
     <header>
@@ -14,20 +16,18 @@ export default function Navbar({ visible }: { visible: boolean }) {
         </span>
 
         <div className="flex items-center gap-2 sm:gap-3">
-          <button
-            type="button"
-            disabled
-            className="min-h-11 rounded-full border border-primary/40 px-3 text-xs font-semibold text-foreground sm:px-4 sm:text-sm"
+          <Link
+            href="/login"
+            className="inline-flex min-h-11 items-center rounded-full border border-primary/40 px-3 text-xs font-semibold text-foreground sm:px-4 sm:text-sm"
           >
             Entrar
-          </button>
-          <button
-            type="button"
-            disabled
-            className="min-h-11 rounded-full bg-primary px-3 text-xs font-semibold text-black sm:px-5 sm:text-sm"
+          </Link>
+          <Link
+            href="/login?mode=signup"
+            className="inline-flex min-h-11 items-center rounded-full bg-primary px-3 text-xs font-semibold text-black sm:px-5 sm:text-sm"
           >
             Comece gratuitamente
-          </button>
+          </Link>
         </div>
       </nav>
     </header>
