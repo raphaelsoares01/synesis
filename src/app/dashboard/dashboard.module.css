@@ -110,7 +110,7 @@
   corner-shape: squircle;
   color: var(--muted);
   cursor: pointer;
-  font-size: calc(0.875 * var(--ui-unit));
+  font-size: calc(0.8 * var(--ui-unit));
   font-weight: 500;
   text-align: left;
   transition: color 180ms ease;
@@ -127,8 +127,8 @@
 
 .navIcon {
   position: relative;
-  width: calc(1.125 * var(--ui-unit));
-  height: calc(1.125 * var(--ui-unit));
+  width: var(--ui-unit);
+  height: var(--ui-unit);
   flex: none;
 }
 
@@ -357,7 +357,7 @@
     flex-direction: column;
     gap: calc(0.25 * var(--ui-unit));
     padding-inline: calc(0.125 * var(--ui-unit));
-    font-size: calc(0.75 * var(--ui-unit));
+    font-size: calc(0.7 * var(--ui-unit));
     line-height: 1.1;
     text-align: center;
   }
@@ -385,3 +385,141 @@
     animation: none;
   }
 }
+
+.modelButton {
+  width: 100%;
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+
+.modelButton:hover { background: #fff4f3; }
+.modelButton:disabled { cursor: progress; }
+.modelButton:focus-visible,
+.projectLink:focus-visible,
+.projectMenu summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.projectList {
+  display: grid;
+  max-width: calc(36 * var(--ui-unit));
+  gap: 0.6rem;
+  margin-top: 0.9rem;
+}
+
+.projectRow {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--glass-border);
+  border-radius: 1.1rem;
+  background: var(--glass-fill);
+  box-shadow: 0 2px 4px rgb(0 0 0 / 8%);
+}
+
+.welcome + .projectRow { margin-top: 1rem; }
+
+.projectLink {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.25rem;
+  border-radius: 0.8rem;
+}
+
+a.projectLink:hover strong { color: var(--primary); }
+
+.projectIcon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  padding: 0.55rem;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 0.7rem;
+  background: #fff1ef;
+}
+
+.projectIcon img { width: 100%; height: 100%; object-fit: contain; }
+
+.projectDetails { display: grid; min-width: 0; gap: 0.2rem; }
+.projectDetails strong { overflow-wrap: anywhere; font-weight: 650; }
+.projectDetails small, .projectMessage { color: #6d6a65; font-size: 0.83rem; }
+.projectMessage { margin-top: 0.75rem; }
+.projectError { padding: 0.4rem 0.25rem; color: #902e27; font-size: 0.78rem; }
+
+.projectMenu { position: relative; flex: none; }
+.projectMenu[open] { z-index: 2; }
+
+.projectMenu summary {
+  display: grid;
+  width: 2.25rem;
+  height: 2.25rem;
+  place-items: center;
+  list-style: none;
+  border-radius: 0.55rem;
+  cursor: pointer;
+  font: 600 1.3rem/1 var(--font-geist-sans), sans-serif;
+}
+
+.projectMenu summary::-webkit-details-marker { display: none; }
+.projectMenu summary:hover,
+.projectMenu[open] summary { background: #ffeeed; }
+
+.projectMenuItems {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  right: 0;
+  display: grid;
+  min-width: 8rem;
+  padding: 0.25rem;
+  border: 1px solid #e7dfd4;
+  border-radius: 0.7rem;
+  background: #fff;
+  box-shadow: 0 3px 10px rgb(0 0 0 / 10%);
+}
+
+.projectMenuItems button {
+  padding: 0.45rem 0.65rem;
+  border-radius: 0.45rem;
+  cursor: pointer;
+  text-align: left;
+  font-size: 0.84rem;
+}
+
+.projectMenuItems button:hover,
+.projectMenuItems button:focus-visible { background: #ffeeed; }
+.projectMenuItems button:last-child { color: #902e27; }
+
+.projectDialog {
+  width: min(25rem, calc(100% - 2rem));
+  margin: auto;
+  padding: 1.25rem;
+  border: 2px solid #fff;
+  border-radius: 1.1rem;
+  background: var(--background);
+  color: var(--foreground);
+  font: 0.92rem var(--font-geist-sans), sans-serif;
+}
+
+.projectDialog::backdrop { background: rgb(23 23 23 / 28%); }
+.projectDialog label { display: grid; gap: 0.4rem; }
+.projectDialog input { padding: 0.5rem; border: 1px solid #d9d3c2; border-radius: 0.4rem; background: white; }
+.dialogActions { display: flex; justify-content: end; gap: 0.5rem; margin-top: 1rem; }
+.dialogActions button { padding: 0.42rem 0.72rem; border-radius: 0.45rem; cursor: pointer; }
+.dialogActions button:last-child { background: var(--primary); color: #fff; }
+.dialogActions button:disabled { opacity: 0.6; cursor: progress; }
+
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  margin-top: 1rem;
+  color: #514b44;
+  font-size: 0.83rem;
+}
+
+.pagination a, a.pagination { color: #384bd0; text-decoration: underline; }
