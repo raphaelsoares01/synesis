@@ -96,8 +96,16 @@
   corner-shape: squircle;
   background: #ffeeed;
   pointer-events: none;
-  transform: translateY(calc(var(--active-index) * (var(--nav-height) + var(--nav-gap))));
+  transform: translateY(calc(var(--active-index) * (var(--nav-height) + var(--nav-gap)) + var(--divider-offset, 0px)));
   transition: transform 440ms cubic-bezier(0.25, 0.7, 0.25, 1);
+}
+
+.highlight[data-profile] { --divider-offset: calc(var(--nav-gap) + 1px); }
+
+.navDivider {
+  height: 1px;
+  margin-inline: calc(0.75 * var(--ui-unit));
+  background: rgb(127 104 92 / 23%);
 }
 
 .navButton {
@@ -124,6 +132,8 @@
 .navButton[aria-current] {
   color: var(--secondary);
 }
+
+.navButton[data-profile]:not([aria-current]) .navIcon { filter: grayscale(1); }
 
 .navIcon {
   position: relative;
@@ -217,6 +227,7 @@
 }
 
 .notifications {
+  position: relative;
   width: calc(2.125 * var(--ui-unit));
 }
 
@@ -230,7 +241,7 @@
   padding-inline: calc(0.25 * var(--ui-unit)) calc(0.5 * var(--ui-unit));
 }
 
-.profile img {
+.profileChevron {
   width: calc(0.5 * var(--ui-unit));
   height: auto;
 }
@@ -241,11 +252,70 @@
   height: calc(1.5 * var(--ui-unit));
   place-items: center;
   border-radius: 50%;
-  background: var(--primary);
-  color: #fff;
+  overflow: hidden;
+  background: var(--secondary);
+  color: #401a16;
   font-size: calc(0.75 * var(--ui-unit));
   font-weight: 600;
 }
+
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+.headerPopover { position: relative; }
+.headerPopover summary { list-style: none; cursor: pointer; }
+.headerPopover summary::-webkit-details-marker { display: none; }
+.headerPopover summary:focus-visible, .headerPopoverContent :is(a, button):focus-visible {
+  outline: 2px solid #c4594d;
+  outline-offset: 2px;
+}
+.headerPopover[open] { z-index: 4; }
+.headerPopoverContent {
+  position: absolute;
+  top: calc(100% + 0.55rem);
+  right: 0;
+  display: grid;
+  gap: 0.26rem;
+  width: min(16rem, calc(100vw - 2rem));
+  padding: 0.65rem;
+  border: 1px solid var(--glass-border);
+  border-radius: 0.95rem;
+  background: rgb(255 251 248 / 92%);
+  backdrop-filter: blur(var(--glass-blur));
+  box-shadow: 0 5px 18px rgb(68 39 32 / 14%);
+  font-size: 0.84rem;
+}
+.popoverHeading { padding-inline: 0.45rem; }
+.accountLabel { display: grid; gap: 0.16rem; padding: 0.4rem 0.45rem 0.55rem; border-bottom: 1px solid #eeddd7; }
+.accountLabel strong, .accountLabel small { overflow-wrap: anywhere; }
+.accountLabel small, .popoverNote { color: #655953; font-size: 0.77rem; }
+.popoverNote { padding: 0.4rem 0.45rem; }
+.popoverAction, .notificationLink {
+  display: block;
+  width: 100%;
+  padding: 0.43rem 0.45rem;
+  border-radius: 0.45rem;
+  text-align: left;
+  cursor: pointer;
+}
+.popoverAction:hover, .notificationLink:hover { background: #ffeeed; }
+.signOutAction { color: #8f352c; }
+.notificationLink { display: grid; gap: 0.1rem; overflow-wrap: anywhere; }
+.notificationLink time { color: #655953; font-size: 0.7rem; }
+.notificationDot {
+  position: absolute;
+  top: 0.6rem;
+  right: 0.6rem;
+  width: 0.48rem;
+  height: 0.48rem;
+  border-radius: 50%;
+  background: var(--secondary);
+}
+
+.dashboard[data-density="compact"] { --profile-spacing: 0.82rem; }
+.dashboard[data-density="compact"] .navigation { --nav-height: calc(2.4 * var(--ui-unit)); }
+.dashboard[data-density="compact"] .projectRow { padding-block: 0.26rem; }
+.dashboard[data-reduce-motion] .home { animation: none; }
+.dashboard[data-reduce-motion] :is(.highlight, .navButton, .navIcon img, .modelButton) { transition: none; }
 
 .error {
   margin-top: var(--ui-unit);
@@ -344,13 +414,23 @@
   .navigation {
     --nav-height: calc(3.125 * var(--ui-unit));
     --nav-gap: 0px;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 
   .highlight {
-    width: 25%;
+    width: 20%;
     transform: translateX(calc(100% * var(--active-index)));
   }
+
+  .navDivider {
+    position: absolute;
+    inset: 0.65rem auto 0.65rem 80%;
+    width: 1px;
+    height: auto;
+    margin: 0;
+  }
+
+  .dashboard[data-density="compact"] .navigation { --nav-height: calc(2.75 * var(--ui-unit)); }
 
   .navButton {
     justify-content: center;

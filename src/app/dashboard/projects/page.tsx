@@ -11,14 +11,13 @@ const pageSize = 24;
 export default async function ProjectsPage({ searchParams }: { searchParams: Promise<{ page?: string }> }) {
   const requestedPage = Number((await searchParams).page);
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 && requestedPage <= 1_000_000 ? requestedPage : 1;
-  const [{ userId, claims }, projects] = await Promise.all([
+  const [{ userId }, projects] = await Promise.all([
     getProjectSession(),
     listProjects((page - 1) * pageSize, pageSize + 1),
   ]);
-  const name = typeof claims.user_metadata?.full_name === "string" ? claims.user_metadata.full_name.trim() : "";
   const rows = projects.data ?? [];
   return (
-    <DashboardFrame section={1} name={name} email={claims.email}>
+    <DashboardFrame section={1}>
       <h1 className={styles.welcome} lang="en">Projects</h1>
       <ProjectList projects={rows.slice(0, pageSize)} failed={Boolean(projects.error)} owner={userId} />
       {(page > 1 || rows.length > pageSize) && (

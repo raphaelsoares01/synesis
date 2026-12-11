@@ -14,7 +14,7 @@ export const metadata: Metadata = { title: "Projeto | SYNESIS" };
 
 export default async function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [{ data: project, error }, { userId, claims }] = await Promise.all([getProject(id), getProjectSession()]);
+  const [{ data: project, error }, { userId }] = await Promise.all([getProject(id), getProjectSession()]);
   if (error?.code === "22P02") notFound();
   if (error) {
     return <main className="grid min-h-svh place-content-center gap-4 p-6 font-sans">
@@ -33,9 +33,8 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   }
 
   const type = projectType(project.type);
-  const name = typeof claims.user_metadata?.full_name === "string" ? claims.user_metadata.full_name.trim() : "";
   return (
-    <DashboardFrame section={1} name={name} email={claims.email}>
+    <DashboardFrame section={1}>
       <h1 className={styles.welcome}>{project.name}</h1>
       <div className={styles.projectRow}>
         <span className={styles.projectLink}>
