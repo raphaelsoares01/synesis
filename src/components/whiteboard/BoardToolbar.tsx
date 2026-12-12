@@ -1,7 +1,8 @@
-import { useId, useRef, useState, type ComponentProps } from "react";
+import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { DrawingStyle } from "./BoardCanvas";
 import { brushRadii, type EraserMode } from "./brushEraser";
-import { isPath, isShape, isText, type BoardElement, type Tool } from "./model";
+import { isShapeKind, scalePath, shapeGroups, shapes, type ShapeKind } from "./shapes";
+import { isPath, isShape, isText, type BoardElement, type PenMode, type Tool } from "./model";
 import { defaultTextFormat, textAlignments, textFonts, type TextAlignment, type TextFont } from "./textFormat";
 import { useToolbarPosition } from "./useToolbarPosition";
 import styles from "./whiteboard.module.css";
@@ -11,9 +12,16 @@ const paths = {
   select: "m4 3 15 9-7 1-3 7L4 3Z",
   pan: "M7 12V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v5a7 7 0 0 1-7 7h-1a6 6 0 0 1-5-3l-3-4a1.5 1.5 0 0 1 2-2l2 2",
   pen: "m4 16-1 5 5-1L20 8a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L4 16Zm10-9 4 4",
-  eraser: "m5 17-2-2a2 2 0 0 1 0-3l8-8a2 2 0 0 1 3 0l6 6a2 2 0 0 1 0 3l-7 7H8l-3-3Zm2-9 9 9m-3 3h8",
+  highlighter: "m10 14 4 4 8-8-7-7-8 8 3 3Zm-2-2-3 4 3 3 4-3M3 21l3-4m5 4h10",
+  object: "m3 13 9-10a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3l-8 9H8l-5-5a1.5 1.5 0 0 1 0-2Zm5-5 9 9m-6 3h10",
+  brush: "m3 13 9-10a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3l-8 9H8l-5-5a1.5 1.5 0 0 1 0-2Zm5-5 9 9m0 3h.3m3.4-3h.3m0 4h.3",
+  shapes: "M3 4h7v7H3zM21 7.5a3.5 3.5 0 1 0-7 0 3.5 3.5 0 0 0 7 0ZM6.5 14l4 7h-8zM17.5 13.5l4 4-4 4-4-4z",
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6",
+  close: "m6 6 12 12M6 18 18 6",
   text: "M4 7V4h16v3M12 4v16m-4 0h8",
   rectangle: "M4 5h16v14H4z",
+  diamond: "M12 2 22 12 12 22 2 12Z",
+  download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   circle: "M20 12a8 8 0 1 0-16 0 8 8 0 0 0 16 0Z",
   line: "m5 19 14-14",
   arrow: "m5 19 14-14m-8 0h8v8",
@@ -35,19 +43,25 @@ const paths = {
   strike: "M17 6c-1-2-3-2-5-2-3 0-5 2-5 4m-3 4h16m-6 0c2 1 3 2 3 4 0 3-2 4-5 4-2 0-4-1-5-3",
 };
 
-export const tools: { id: Tool; label: string; key: string }[] = [
+const tools = [
   { id: "select", label: "Selecionar", key: "V" },
   { id: "pan", label: "Mover quadro", key: "H" },
   { id: "pen", label: "Caneta", key: "P" },
   { id: "eraser", label: "Borracha", key: "E" },
   { id: "text", label: "Texto", key: "T" },
   { id: "rectangle", label: "Retângulo", key: "R" },
+  { id: "diamond", label: "Losango", key: "D" },
   { id: "circle", label: "Círculo", key: "O" },
   { id: "line", label: "Linha", key: "L" },
   { id: "arrow", label: "Seta", key: "A" },
   { id: "note", label: "Nota adesiva", key: "N" },
   { id: "image", label: "Inserir imagem", key: "I" },
-];
+] as const satisfies readonly { id: Tool; label: string; key: string }[];
+
+export function boardTools(flow: boolean) {
+  const hidden = flow ? ["arrow"] : ["diamond"];
+  return tools.filter(({ id }) => !hidden.includes(id));
+}
 
 export function Icon({ name }: { name: keyof typeof paths }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -61,38 +75,20 @@ export function IconButton({ icon, label, shortcut, ...props }: ComponentProps<"
     aria-label={label} {...props}><Icon name={icon} /></button>;
 }
 
-export default function BoardToolbar({ tool, onTool, canUndo, canRedo, undo, redo, importing, eraserMode, onEraserMode }: {
+export default function BoardToolbar({ flow, tool, onTool, canUndo, canRedo, undo, redo, importing,
+  eraserMode, onEraserMode, penMode, onPenMode }: {
+  penMode: PenMode; onPenMode: (mode: PenMode) => void;
+  flow: boolean;
   tool: Tool; onTool: (tool: Tool) => void; canUndo: boolean; canRedo: boolean;
   undo: () => void; redo: () => void; importing: boolean;
   eraserMode: EraserMode; onEraserMode: (mode: EraserMode) => void;
 }) {
   const { area, toolbar, dockPreview, items, dock, orientation, style, startDrag, moveDrag, finishDrag, onKeyDown, goToDock } = useToolbarPosition();
-  const menu = useRef<HTMLDivElement>(null);
-  const eraserButton = useRef<HTMLButtonElement>(null);
-  const menuId = useId();
-  const [menuOpen, setMenuOpen] = useState(false);
-
-  function positionEraserMenu() {
-    const popup = menu.current;
-    const button = eraserButton.current;
-    if (!popup || !button) return;
-    const anchor = button.getBoundingClientRect();
-    const { width, height } = popup.getBoundingClientRect();
-    const left = orientation === "vertical"
-      ? (anchor.right + width + 8 <= window.innerWidth ? anchor.right + 8 : anchor.left - width - 8)
-      : anchor.left;
-    const top = orientation === "vertical" ? anchor.top
-      : (anchor.bottom + height + 8 <= window.innerHeight ? anchor.bottom + 8 : anchor.top - height - 8);
-    popup.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`;
-    popup.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
-    popup.dataset.positioned = "";
-    popup.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
-  }
 
   return (
     <div className={styles.toolArea} ref={area}>
       <div ref={dockPreview} className={styles.dockPreview} aria-hidden="true" hidden />
-      <div ref={toolbar} className={styles.toolbar} role="group" aria-label="Ferramentas da Whiteboard"
+      <div ref={toolbar} className={styles.toolbar} role="group" aria-label={flow ? "Ferramentas do Flowchart" : "Ferramentas da Whiteboard"}
         data-dock={dock ?? undefined} data-orientation={orientation} style={style}>
         <button type="button" className={`${styles.iconButton} ${styles.dockHandle}`}
           aria-label="Mover barra de ferramentas" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown"
@@ -107,47 +103,165 @@ export default function BoardToolbar({ tool, onTool, canUndo, canRedo, undo, red
           <Icon name="grip" />
         </button>
         <div className={styles.toolbarItems} ref={items}>
-          {tools.map(({ id, label, key }) => id === "eraser" ? (
-            <IconButton key={id} ref={eraserButton} icon={id} label={label} shortcut={key}
-              aria-pressed={tool === id} aria-haspopup="dialog" aria-controls={menuId} aria-expanded={menuOpen}
-              popoverTarget={menuId} onClick={() => onTool("eraser")} />
-          ) : (
-            <IconButton key={id} icon={id} label={label} shortcut={key} disabled={id === "image" && importing}
-              aria-pressed={id === "image" ? undefined : id === tool} onClick={() => onTool(id)} />
-          ))}
+          {boardTools(flow).map(({ id, label, key }) => {
+            if (flow && isShapeKind(id)) {
+              return id === "rectangle" && <ToolMenu key={id} orientation={orientation} icon="shapes"
+                label="Formas" active={isShapeKind(tool)} title="Formas">
+                <ShapePicker tool={tool} choose={onTool} />
+              </ToolMenu>;
+            }
+            if (id === "pen" || id === "eraser") {
+              const pen = id === "pen";
+              const mode = pen ? penMode : eraserMode;
+              const options = pen ? pens : erasers;
+              return <ToolMenu key={id} orientation={orientation} active={tool === id} icon={mode}
+                title={pen ? "Pincéis" : "Borrachas"} label={options.find((option) => option.id === mode)!.label}
+                shortcut={key} activate={() => onTool(id)}>
+                {options.map((option) => (
+                  <button type="button" className={styles.modeOption} key={option.id}
+                    aria-pressed={mode === option.id} onClick={() => {
+                      if (option.id === "object" || option.id === "brush") onEraserMode(option.id);
+                      else onPenMode(option.id);
+                      onTool(id);
+                    }}>
+                    <Icon name={option.id} />
+                    <span>{option.label}<small>{option.hint}</small></span>
+                    {option.id === mode && <Icon name="check" />}
+                  </button>
+                ))}
+              </ToolMenu>;
+            }
+            return <IconButton key={id} icon={id} label={label} shortcut={key} disabled={id === "image" && importing}
+              aria-pressed={id === "image" ? undefined : id === tool} onClick={() => onTool(id)} />;
+          })}
           <span className={styles.separator} aria-hidden="true" />
           <IconButton icon="undo" label="Desfazer" shortcut="Ctrl+Z" disabled={!canUndo} onClick={undo} />
           <IconButton icon="redo" label="Refazer" shortcut="Ctrl+Shift+Z" disabled={!canRedo} onClick={redo} />
         </div>
       </div>
-      <div ref={menu} id={menuId} popover="auto" role="dialog" aria-label="Modos da borracha"
-        className={styles.eraserMenu} onToggle={(event) => {
-          const open = event.currentTarget.matches(":popover-open");
-          setMenuOpen(open);
-          if (open) positionEraserMenu();
-          else delete event.currentTarget.dataset.positioned;
-        }}>
-        {([
-          ["object", "Borracha de objetos"],
-          ["brush", "Borracha de traço"],
-        ] as const).map(([mode, label]) => (
-          <button key={mode} type="button" aria-pressed={eraserMode === mode} onClick={() => {
-            onEraserMode(mode);
-            menu.current?.hidePopover();
-            eraserButton.current?.focus({ preventScroll: true });
-          }}>{label}</button>
-        ))}
-      </div>
     </div>
   );
 }
 
-const strokeTools = ["pen", "rectangle", "circle", "line", "arrow"];
+const pens = [
+  { id: "pen", label: "Caneta", hint: "Traço sólido" },
+  { id: "highlighter", label: "Marca-texto", hint: "Traço largo e translúcido" },
+] as const;
+const erasers = [
+  { id: "object", label: "Borracha de objetos", hint: "Remove o elemento inteiro" },
+  { id: "brush", label: "Borracha de traço", hint: "Apaga só onde passar" },
+] as const;
+
+function ToolMenu({ title, label, icon, active, activate, shortcut, orientation, children }: {
+  title: string; label: string; icon: keyof typeof paths; active: boolean; activate?: () => void;
+  shortcut?: string; orientation: "horizontal" | "vertical"; children: ReactNode;
+}) {
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = () => panel.current?.hidePopover();
+    const items = trigger.current?.parentElement;
+    window.addEventListener("resize", dismiss);
+    items?.addEventListener("scroll", dismiss);
+    return () => {
+      window.removeEventListener("resize", dismiss);
+      items?.removeEventListener("scroll", dismiss);
+    };
+  }, [open]);
+
+  function position(popup: HTMLDivElement) {
+    const rect = trigger.current!.getBoundingClientRect();
+    const width = popup.offsetWidth;
+    const height = popup.offsetHeight;
+    const vertical = orientation === "vertical";
+    const right = rect.right + 14 + width <= window.innerWidth - 8 || rect.left < window.innerWidth / 2;
+    const below = rect.bottom + 14 + height <= window.innerHeight - 8 || rect.top < window.innerHeight / 2;
+    const left = vertical ? right ? rect.right + 14 : rect.left - 14 - width : rect.left + (rect.width - width) / 2;
+    const top = vertical ? rect.top + (rect.height - height) / 2 : below ? rect.bottom + 14 : rect.top - 14 - height;
+    popup.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`;
+    popup.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
+    popup.style.setProperty("--slide-x", vertical ? (right ? "-9px" : "9px") : "0px");
+    popup.style.setProperty("--slide-y", vertical ? "0px" : (below ? "-9px" : "9px"));
+    popup.dataset.positioned = "";
+  }
+
+  function close() {
+    panel.current?.hidePopover();
+    trigger.current?.focus({ preventScroll: true });
+  }
+
+  return <>
+    <IconButton ref={trigger} icon={icon} label={label} shortcut={shortcut} onClick={activate}
+      aria-pressed={active} aria-haspopup="dialog" aria-controls={id} aria-expanded={open} popoverTarget={id} />
+    <div id={id} ref={panel} popover="auto" role="dialog" aria-label={title} className={styles.toolMenu}
+      onClick={(event) => {
+        if (event.target instanceof Element && event.target.closest("button")) close();
+      }}
+      onToggle={(event) => {
+        const popup = event.currentTarget;
+        const visible = popup.matches(":popover-open");
+        setOpen(visible);
+        if (visible) position(popup);
+        else delete popup.dataset.positioned;
+      }}>
+      <div className={styles.menuHeading}>{title}<IconButton icon="close" label="Fechar" /></div>
+      <div key={String(open)}>{children}</div>
+    </div>
+  </>;
+}
+
+function normalize(text: string) {
+  return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
+
+function ShapePicker({ tool, choose }: { tool: Tool; choose: (kind: ShapeKind) => void }) {
+  const [query, setQuery] = useState("");
+  const filter = normalize(query);
+  const groups = shapeGroups.map(({ name, kinds }) => ({
+    name, kinds: kinds.filter((kind) => normalize(shapes[kind].label + " " + name).includes(filter)),
+  })).filter(({ kinds }) => kinds.length);
+  return <div className={styles.shapePicker}>
+    <label className={styles.shapeSearch}>
+      <Icon name="search" />
+      <input type="search" placeholder="Buscar formas" aria-label="Buscar formas" value={query}
+        onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.closest('[role="dialog"]')?.querySelector<HTMLButtonElement>('section button')?.click();
+          }
+        }} />
+    </label>
+    {groups.map(({ name, kinds }) => (
+      <section key={name}>
+        <h3>{name}</h3>
+        <div className={styles.shapeGrid}>
+          {kinds.map((kind) => {
+            const { path, detail, label, aspect = 1.5 } = shapes[kind];
+            const height = 24 / aspect;
+            return <button type="button" key={kind} title={label} aria-label={label}
+              aria-pressed={kind === tool} onClick={() => choose(kind)}>
+              <svg aria-hidden="true" viewBox="0 0 28 28" fill="none" stroke="currentColor"
+                strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round">
+                <path transform={`translate(2 ${(28 - height) / 2})`} d={scalePath(path + (detail ?? ""), 24, height)} />
+              </svg>
+            </button>;
+          })}
+        </div>
+      </section>
+    ))}
+    {!groups.length && <p>Nenhuma forma encontrada</p>}
+  </div>;
+}
 
 const textToggles = [["bold", "Negrito"], ["italic", "Itálico"], ["underline", "Sublinhado"], ["strike", "Tachado"]] as const;
 
-export function BoardProperties({ tool, ink, selection, editing, eraserMode, eraserRadius, onEraserRadius,
+export function BoardProperties({ flow, tool, ink, selection, editing, eraserMode, eraserRadius, onEraserRadius,
   onInk, onElement, onDuplicate, onRemove, onEdit }: {
+  flow: boolean;
   tool: Tool;
   ink: DrawingStyle;
   selection: BoardElement[];
@@ -162,13 +276,15 @@ export function BoardProperties({ tool, ink, selection, editing, eraserMode, era
   onEdit: () => void;
 }) {
   const element = editing ?? (selection.length === 1 ? selection[0] : null);
-  const strokeStyle = element && (isShape(element) || isPath(element)) ? element : null;
+  const strokeStyle = element && (isShape(element) || isPath(element) || element.kind === "connector") ? element : null;
   const textStyle = element && isText(element) ? element : null;
   const shapeStyle = element && isShape(element) ? element : null;
-  const strokeControls = strokeStyle || (!element && strokeTools.includes(tool));
+  const strokeControls = strokeStyle || (!element && (isShapeKind(tool) || tool === "pen" || tool === "line" || tool === "arrow"));
   const textControls = textStyle || (!element && (tool === "text" || tool === "note"));
-  const fillControls = shapeStyle || (!element && (tool === "rectangle" || tool === "circle"));
+  const fillControls = shapeStyle || (!element && isShapeKind(tool));
+  const labeled = flow && element && (isShape(element) || element.kind === "connector") ? element : null;
   const fill = shapeStyle?.fill ?? ink.fill;
+  const penOpacity = Math.round(100 * (element?.kind === "pen" ? element.opacity ?? 1 : ink.opacity));
   const format = textStyle ? textStyle.format ?? defaultTextFormat : ink.format;
 
   if (tool === "eraser" && eraserMode === "brush") {
@@ -192,9 +308,34 @@ export function BoardProperties({ tool, ink, selection, editing, eraserMode, era
     <div className={styles.properties} role="group" aria-label="Propriedades dos elementos"
       data-text-formatting={editing ? "" : undefined}>
       {selection.length > 1 && <span className={styles.selectionCount}>{selection.length} selecionados</span>}
+      {labeled?.kind === "connector" && <label>Trajeto
+        <select value={labeled.route ?? "straight"} onChange={({ target }) =>
+          onElement({ ...labeled, route: target.value as typeof labeled.route, bend: undefined })}>
+          <option value="curve">Curvo</option>
+          <option value="elbow">Em ângulo</option>
+          <option value="straight">Reto</option>
+        </select>
+      </label>}
+      {labeled?.kind === "connector" && labeled.bend && <button type="button" className={styles.textButton}
+        onClick={() => onElement({ ...labeled, bend: undefined })}>Redefinir trajeto</button>}
+      {labeled?.kind === "connector" && <label>Conexão
+        <select value={labeled.tips} onChange={({ target }) =>
+          onElement({ ...labeled, tips: target.value as typeof labeled.tips })}>
+          <option value="none">Linha</option>
+          <option value="end">Seta</option>
+          <option value="both">Seta dupla</option>
+        </select>
+      </label>}
+      {labeled && <label>Estilo
+        <select value={labeled.dashed ? "dash" : "solid"} onChange={({ target }) =>
+          onElement({ ...labeled, dashed: target.value === "dash" })}>
+          <option value="solid">Contínuo</option>
+          <option value="dash">Tracejado</option>
+        </select>
+      </label>}
       {strokeControls && (
         <>
-          <label>Traço <input type="color" value={strokeStyle?.stroke ?? ink.stroke} onChange={({ target }) => {
+          <label>{flow && fillControls ? "Borda" : "Traço"} <input type="color" value={strokeStyle?.stroke ?? ink.stroke} onChange={({ target }) => {
             if (strokeStyle) onElement({ ...strokeStyle, stroke: target.value });
             else onInk({ stroke: target.value });
           }} /></label>
@@ -203,10 +344,19 @@ export function BoardProperties({ tool, ink, selection, editing, eraserMode, era
             if (strokeStyle) onElement({ ...strokeStyle, strokeWidth });
             else onInk({ strokeWidth });
           }}>
+            {flow && shapeStyle && <option value={0}>Sem borda</option>}
             {[1, 2, 3, 5, 8, 12, 18, 24].map((width) => <option key={width} value={width}>{width} px</option>)}
           </select></label>
         </>
       )}
+      {(element?.kind === "pen" || tool === "pen") && <label>Opacidade
+        <input type="range" min="5" max="100" value={penOpacity} onChange={({ target }) => {
+          const opacity = target.valueAsNumber / 100;
+          if (element?.kind === "pen") onElement({ ...element, opacity });
+          else onInk({ opacity });
+        }} />
+        <output>{penOpacity}%</output>
+      </label>}
       {fillControls && (
         <>
           <label>Preenchimento <input type="color" value={fill === "transparent" ? "#ffffff" : fill} onChange={({ target }) => {
@@ -219,6 +369,9 @@ export function BoardProperties({ tool, ink, selection, editing, eraserMode, era
           }}>Sem preenchimento</button>}
         </>
       )}
+      {labeled && <button type="button" className={styles.textButton} onClick={onEdit}>
+        {labeled.label ? "Editar texto" : "Adicionar texto"}
+      </button>}
       {textControls && (
         <>
           <label>Fonte <select value={format.font} onChange={({ target }) => changeFormat({ font: target.value as TextFont })}>

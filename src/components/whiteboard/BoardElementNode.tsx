@@ -1,7 +1,9 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Konva from "konva";
-import { Arrow, Ellipse, Group, Image as CanvasImage, Line, Rect, Shape, Text } from "react-konva";
-import { isPath, isShape, isText, type BoardElement, type Erasure, type ImageElement, type TextElement } from "./model";
+import { Arrow, Group, Image as CanvasImage, Line, Path, Rect, Shape, Text } from "react-konva";
+import { isPath, isShape, isText, type BoardElement, type Connector, type Erasure, type ImageElement, type ShapeElement, type TextElement } from "./model";
+import { scalePath, shapes, type ShapeKind } from "./shapes";
+import { connectorPath, labelEditor } from "./flowchart";
 import { defaultTextFormat, fontFamily, textDecoration } from "./textFormat";
 
 export const notePadding = 14;
@@ -41,13 +43,73 @@ function BoardImage({ element, repaint }: { element: ImageElement; repaint: () =
 
   return image
     ? <CanvasImage image={image} width={element.width} height={element.height} />
-    : <Rect width={element.width} height={element.height} fill="#eeeeff" />;
+    : <Rect name="loading-image" width={element.width} height={element.height} fill="#eeeeff" />;
+}
+
+export function measureLabel(element: Connector | ShapeElement, geist: string, mono: string) {
+  const label = labelEditor(element);
+  const props = canvasTextProps(label, geist, mono);
+  const measure = new Konva.Text(props);
+  if (element.kind !== "connector") {
+    // Fit a long word before falling back to wrapping it across lines.
+    const longest = label.text.split(/\s+/).reduce((width, word) => Math.max(width, measure.measureSize(word).width), 0);
+    if (longest > label.width) {
+      props.fontSize *= Math.max(0.7, (label.width - 1) / longest);
+      measure.fontSize(props.fontSize);
+    }
+  }
+  const height = measure.height();
+  const textWidth = Math.min(label.width, Math.ceil(measure.getTextWidth()) + 2);
+  measure.destroy();
+  return { label, props, height, textWidth };
+}
+
+function ElementLabel({ element, geist, mono }: {
+  element: Connector | ShapeElement; geist: string; mono: string;
+}) {
+  const { label, props, height, textWidth } = measureLabel(element, geist, mono);
+  const link = element.kind === "connector";
+  const width = label.width;
+  const box = textWidth + 14;
+  const scale = link ? 1 : Math.min(1, label.height / Math.max(1, height));
+  return <Group x={label.x - element.x + width / 2} y={label.y - element.y + label.height / 2} scaleX={scale} scaleY={scale}>
+    {link && <Rect x={-box / 2} y={-height / 2 - 3} width={box} height={height + 6} fill="#fffdf6" cornerRadius={5} />}
+    <Text {...props} width={link ? textWidth : width} x={-(link ? textWidth : width) / 2} y={-height / 2}
+      fill={label.color} listening={false} />
+  </Group>;
+}
+
+export function ShapeOutline({ kind, width, height, stroke, strokeWidth, fill, dashed }: {
+  kind: ShapeKind; width: number; height: number; stroke: string; strokeWidth: number; fill: string; dashed?: boolean;
+}) {
+  const { path, detail } = shapes[kind];
+  const border = { stroke, strokeWidth, strokeEnabled: strokeWidth > 0, dash: dashed ? [10, 7] : [], lineJoin: "round" as const };
+  return <>
+    <Path {...border} data={scalePath(path, width, height)} fill={fill} hitStrokeWidth={Math.max(strokeWidth, 12)} />
+    {detail && <Path {...border} data={scalePath(detail, width, height)} listening={false} />}
+  </>;
+}
+
+export function ConnectorArrow({ link }: { link: Connector }) {
+  const { stroke, strokeWidth, tips } = link;
+  const { points, bezier } = connectorPath(link);
+  const arrow = Math.min(Math.max(10, strokeWidth * 2.6), Math.hypot(link.width, link.height) / 3);
+  return <Arrow points={points} bezier={bezier} stroke={stroke} fill={stroke} strokeWidth={strokeWidth}
+    lineCap="round" lineJoin="round" hitStrokeWidth={Math.max(16, strokeWidth)} dash={link.dashed ? [10, 7] : []}
+    pointerAtBeginning={tips === "both"} pointerAtEnding={tips !== "none"}
+    pointerLength={arrow} pointerWidth={arrow} />;
 }
 
 function ElementContents({ element, editing, geist, mono, repaint }: {
   element: BoardElement; editing: boolean; geist: string; mono: string; repaint: () => void;
 }) {
   const { width, height } = element;
+  if (element.kind === "connector") {
+    return <>
+      <ConnectorArrow link={element} />
+      {!editing && element.label && <ElementLabel element={element} geist={geist} mono={mono} />}
+    </>;
+  }
   if (isPath(element)) {
     const points = element.points.map((value, index) => value * (index % 2 === 0 ? width : height));
     const common = { points, stroke: element.stroke, strokeWidth: element.strokeWidth, hitStrokeWidth: Math.max(element.strokeWidth, 14) };
@@ -55,13 +117,13 @@ function ElementContents({ element, editing, geist, mono, repaint }: {
       const tip = Math.min(Math.max(9, element.strokeWidth * 2.5), Math.max(1, Math.hypot(width, height) / 2));
       return <Arrow {...common} fill={element.stroke} pointerLength={tip} pointerWidth={tip} />;
     }
-    return <Line {...common} lineCap="round" lineJoin="round" />;
+    return <Line {...common} opacity={element.opacity ?? 1} lineCap="round" lineJoin="round" />;
   }
   if (isShape(element)) {
-    const common = { stroke: element.stroke, strokeWidth: element.strokeWidth, fill: element.fill, hitStrokeWidth: Math.max(element.strokeWidth, 12) };
-    return element.kind === "circle"
-      ? <Ellipse {...common} x={width / 2} y={height / 2} radiusX={width / 2} radiusY={height / 2} />
-      : <Rect {...common} width={width} height={height} />;
+    return <>
+      <ShapeOutline {...element} />
+      {!editing && element.label && <ElementLabel element={element} geist={geist} mono={mono} />}
+    </>;
   }
   if (isText(element)) {
     const isNote = element.kind === "note";
@@ -132,7 +194,7 @@ export default memo(function BoardElementNode({ element, editing, geist, mono, b
   return (
     <Group id={element.id} name="board-element" x={element.x} y={element.y} rotation={element.rotation}
       ref={(node) => { register(element.id, node); }}>
-      <Group ref={content}>
+      <Group ref={content} name={masked ? "masked" : undefined}>
         <ElementContents element={element} editing={editing} geist={geist} mono={mono} repaint={repaint} />
         {masked && <Shape sceneFunc={erase} hitFunc={erase} />}
       </Group>

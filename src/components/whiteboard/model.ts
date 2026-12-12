@@ -1,3 +1,4 @@
+import { isShapeKind, sides, type ShapeKind, type Side } from "./shapes";
 import { readTextFormat, type TextFormat } from "./textFormat";
 
 export type Point = { x: number; y: number };
@@ -5,17 +6,37 @@ export type Viewport = Point & { zoom: number };
 
 export type Erasure = { points: number[]; rx: number; ry: number };
 type ElementFrame = Point & { id: string; width: number; height: number; rotation: number; erasures?: Erasure[] };
+type Label = Pick<TextElement, "text" | "fontSize" | "format" | "color">;
 export type ShapeElement = ElementFrame & {
-  kind: "rectangle" | "circle";
+  kind: ShapeKind;
+  label?: Label;
+  dashed?: boolean;
   stroke: string;
   strokeWidth: number;
   fill: string;
 };
+export type PenMode = "pen" | "highlighter";
 export type PathElement = ElementFrame & {
   kind: "pen" | "line" | "arrow";
+  opacity?: number;
   stroke: string;
   strokeWidth: number;
   points: number[];
+};
+export type Connector = ElementFrame & {
+  kind: "connector";
+  source?: string;
+  target?: string;
+  sourceSide?: Side;
+  targetSide?: Side;
+  route?: "straight" | "curve" | "elbow";
+  bend?: Point;
+  points: number[];
+  tips: "none" | "end" | "both";
+  dashed: boolean;
+  stroke: string;
+  strokeWidth: number;
+  label?: Label;
 };
 export type TextElement = ElementFrame & {
   kind: "text" | "note";
@@ -26,10 +47,10 @@ export type TextElement = ElementFrame & {
   fill: string;
 };
 export type ImageElement = ElementFrame & { kind: "image"; src: string };
-export type BoardElement = ShapeElement | PathElement | TextElement | ImageElement;
-export type Tool = "select" | "pan" | "eraser" | BoardElement["kind"];
+export type BoardElement = ShapeElement | PathElement | TextElement | ImageElement | Connector;
+export type Tool = "select" | "pan" | "eraser" | Exclude<BoardElement["kind"], "connector">;
 
-export type BoardDocument = { version: 1; elements: BoardElement[]; viewport: Viewport };
+export type BoardDocument = { version: 1; elements: BoardElement[]; viewport: Viewport; dots?: boolean };
 export type BoardSnapshot = { name: string; document: BoardDocument };
 
 export const defaultViewport = { x: 0, y: 0, zoom: 1 };
@@ -49,7 +70,7 @@ export function isText(element: BoardElement): element is TextElement {
 }
 
 export function isShape(element: BoardElement): element is ShapeElement {
-  return element.kind === "rectangle" || element.kind === "circle";
+  return isShapeKind(element.kind);
 }
 
 export function isPath(element: BoardElement): element is PathElement {
@@ -97,15 +118,43 @@ function readElement(value: unknown): BoardElement | null {
     return { ...base, kind, src };
   }
   const { stroke, strokeWidth } = value;
-  if (!color(stroke) || !number(strokeWidth) || strokeWidth <= 0) return null;
-  if (kind === "rectangle" || kind === "circle") {
+  if (!color(stroke) || !number(strokeWidth) || strokeWidth < 0) return null;
+  let label: Label | undefined;
+  if (value.label !== undefined) {
+    if (!object(value.label)) return null;
+    const { text, fontSize, color: ink, format } = value.label;
+    if (typeof text !== "string" || !number(fontSize) || fontSize < 8 || !color(ink)) return null;
+    label = { text, fontSize, color: ink, format: readTextFormat(format) };
+  }
+  const dashed = value.dashed === true;
+  if (isShapeKind(kind)) {
     if (value.fill !== "transparent" && !color(value.fill)) return null;
-    return { ...base, kind, stroke, strokeWidth, fill: value.fill };
+    return { ...base, kind, stroke, strokeWidth, fill: value.fill, label, dashed };
+  }
+  if (!strokeWidth) return null;
+  if (kind === "connector") {
+    const { source, target, tips, points } = value;
+    if ((source !== undefined && typeof source !== "string") || (target !== undefined && typeof target !== "string")
+      || (tips !== "none" && tips !== "end" && tips !== "both") || rotation !== 0
+      || !Array.isArray(points) || points.length !== 4 || !points.every(number)) return null;
+    const { sourceSide, targetSide, route, bend } = value;
+    const isSide = (side: unknown): side is Side => sides.some((item) => item === side);
+    if ((sourceSide !== undefined && !isSide(sourceSide)) || (targetSide !== undefined && !isSide(targetSide))
+      || (route !== undefined && route !== "straight" && route !== "curve" && route !== "elbow")) return null;
+    const connector: Connector = { ...base, kind, source, target, tips, points, stroke, strokeWidth, label, dashed,
+      route, sourceSide, targetSide };
+    if (bend !== undefined) {
+      if (!object(bend) || !number(bend.x) || !number(bend.y)) return null;
+      connector.bend = { x: bend.x, y: bend.y };
+    }
+    return connector;
   }
   if (kind === "pen" || kind === "arrow" || kind === "line") {
     const { points } = value;
     if (!Array.isArray(points) || points.length < 4 || points.length % 2 || !points.every(number)) return null;
-    return { ...base, kind, stroke, strokeWidth, points };
+    const { opacity } = value;
+    if (opacity !== undefined && (!number(opacity) || opacity <= 0 || opacity > 1)) return null;
+    return { ...base, kind, stroke, strokeWidth, points, opacity };
   }
   return null;
 }
@@ -136,6 +185,11 @@ export function readBoard(value: unknown): BoardDocument | null {
     elements.push(element);
     ids.add(element.id);
   }
-  return { version: 1, elements, viewport: { x, y, zoom } };
+  const shapes = new Set(elements.filter(isShape).map((shape) => shape.id));
+  for (const item of elements) {
+    if (item.kind === "connector" && ((item.source !== undefined && !shapes.has(item.source))
+      || (item.target !== undefined && (!shapes.has(item.target) || item.target === item.source)))) return null;
+  }
+  return { version: 1, elements, viewport: { x, y, zoom }, dots: value.dots !== false };
 }
 

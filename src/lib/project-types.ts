@@ -12,9 +12,11 @@ const projectTypes: Record<string, { label: string; icon: string; width: number;
   flowchart: { label: "Flowchart", icon: "/icons/Main/Models/flowchart.svg", width: 77, height: 77 },
 };
 
-export const newProjectTypes = [projectTypes.whiteboard, projectTypes.document, projectTypes.flowchart];
+export const newProjectTypes = (["whiteboard", "document", "flowchart"] as const)
+  .map((type) => ({ type, ...projectTypes[type] }));
 export const maxProjectName = 120;
-export const newWhiteboardName = "Nova Whiteboard";
+export const boardNames = { whiteboard: "Nova Whiteboard", flowchart: "Novo Flowchart" };
+export type BoardType = keyof typeof boardNames;
 
 export function projectType(type: string | null) {
   return type && Object.hasOwn(projectTypes, type) ? projectTypes[type] : {

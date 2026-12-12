@@ -550,6 +550,7 @@ a.projectLink:hover strong { color: var(--primary); }
 .projectMenu[open] summary { background: #ffeeed; }
 
 .projectMenuItems {
+  width: max-content;
   position: absolute;
   top: calc(100% + 0.25rem);
   right: 0;

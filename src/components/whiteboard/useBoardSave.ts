@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import type { BoardType } from "@/lib/project-types";
 import { markProjectsChanged } from "@/lib/project-refresh";
 import { readBoard, type BoardSnapshot } from "./model";
 
@@ -41,8 +42,8 @@ function restore(key: string, initial: BoardSnapshot, version: Version): Draft &
   return { ...draft, status: "conflict" };
 }
 
-export function useBoardSave(id: string, owner: string, initial: BoardSnapshot, version: Version) {
-  const key = `synesis:whiteboard:${owner}:${id}`;
+export function useBoardSave(id: string, owner: string, initial: BoardSnapshot, version: Version, type: BoardType) {
+  const key = `synesis:${type}:${owner}:${id}`;
   const [start] = useState(() => restore(key, initial, version));
   const [status, setStatus] = useState<SaveStatus>(start.status);
   const [draftError, setDraftError] = useState(false);
@@ -87,7 +88,7 @@ export function useBoardSave(id: string, owner: string, initial: BoardSnapshot, 
 
     async function checkAttempt() {
       const { data: remote, error } = await createClient().from("projects")
-        .select("name,content,updated_at").eq("id", id).eq("user_id", owner).eq("type", "whiteboard")
+        .select("name,content,updated_at").eq("id", id).eq("user_id", owner).eq("type", type)
         .abortSignal(AbortSignal.timeout(12000)).maybeSingle();
       if (error) throw error;
       if (remote && remote.updated_at === revision.current) {
@@ -126,7 +127,7 @@ export function useBoardSave(id: string, owner: string, initial: BoardSnapshot, 
 
         const query = createClient().from("projects")
           .update({ name: snapshot.name, content: snapshot.document })
-          .eq("id", id).eq("user_id", owner).eq("type", "whiteboard");
+          .eq("id", id).eq("user_id", owner).eq("type", type);
         const guarded = revision.current === null
           ? query.is("updated_at", null)
           : query.eq("updated_at", revision.current);
@@ -160,7 +161,7 @@ export function useBoardSave(id: string, owner: string, initial: BoardSnapshot, 
       running.current = null;
       if (successful && !mounted.current && latest.current !== saved.current && !stopped.current) void flush();
     }
-  }, [id, owner, persistDraft, report]);
+  }, [id, owner, type, persistDraft, report]);
 
   async function flushAll(): Promise<boolean> {
     do {

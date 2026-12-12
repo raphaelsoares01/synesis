@@ -7,7 +7,9 @@ import { maxProjectName } from "@/lib/project-types";
 import { markProjectsChanged } from "@/lib/project-refresh";
 import styles from "./dashboard.module.css";
 
-export default function ProjectMenu({ id, name, owner, onRename, afterDelete }: {
+export default function ProjectMenu({ id, name, owner, onRename, afterDelete, dots, onToggleDots }: {
+  dots?: boolean;
+  onToggleDots?: () => void;
   id: string;
   name: string;
   owner: string;
@@ -77,6 +79,10 @@ export default function ProjectMenu({ id, name, owner, onRename, afterDelete }: 
         <summary aria-label={`Opções do projeto ${name}`} title="Opções do projeto">⋯</summary>
         <div className={styles.projectMenuItems}>
           <button type="button" onClick={() => open("rename")}>Renomear</button>
+          {onToggleDots && <button type="button" onClick={() => {
+            onToggleDots();
+            if (menu.current) menu.current.open = false;
+          }}>{dots ? "Ocultar pontos de fundo" : "Mostrar pontos de fundo"}</button>}
           <button type="button" onClick={() => open("delete")}>Excluir</button>
         </div>
       </details>

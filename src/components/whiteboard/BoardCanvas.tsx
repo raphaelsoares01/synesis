@@ -3,18 +3,22 @@ import {
   type ReactNode, type Ref,
 } from "react";
 import type Konva from "konva";
-import { Arrow, Ellipse, Layer, Line, Rect, Stage, Transformer } from "react-konva";
-import BoardElementNode from "./BoardElementNode";
+import { Arrow, Circle, Group, Layer, Line, Stage, Transformer } from "react-konva";
+import { connectorPath, ends, labelEditor, linkFrame, port, reconnect, snapPort } from "./flowchart";
+import { exportBoard, type ExportFormat } from "./exportBoard";
+import { isShapeKind, shapes, sides, type ShapeKind, type Side } from "./shapes";
+import BoardElementNode, { ConnectorArrow, measureLabel, ShapeOutline } from "./BoardElementNode";
 import { BrushStroke, type EraserMode } from "./brushEraser";
 import { fitViewport, makePath, shapeBounds, toScreen, toWorld, zoomAt, type Size } from "./geometry";
-import { clampZoom, defaultViewport, frame, isText, type BoardElement, type Erasure, type Point,
-  type TextElement, type Tool, type Viewport } from "./model";
+import { clampZoom, defaultViewport, frame, isShape, isText, type BoardElement, type Connector, type Erasure, type Point,
+  type ShapeElement, type TextElement, type Tool, type Viewport } from "./model";
 import styles from "./whiteboard.module.css";
 import type { TextFormat } from "./textFormat";
 
-export type DrawingStyle = { stroke: string; strokeWidth: number; fill: string; color: string; fontSize: number; format: TextFormat };
+export type DrawingStyle = { opacity: number; stroke: string; strokeWidth: number; fill: string; color: string; fontSize: number; format: TextFormat };
 
 export type CanvasControls = {
+  exportImage: (name: string, format: ExportFormat) => Promise<void>;
   zoom: (factor: number) => void;
   center: () => void;
   fit: () => void;
@@ -24,17 +28,21 @@ export type CanvasControls = {
 };
 
 type Pointer = Konva.KonvaEventObject<PointerEvent>;
-type DrawKind = "pen" | "rectangle" | "circle" | "line" | "arrow";
+type DrawKind = "pen" | ShapeKind | "line" | "arrow";
 type Gesture =
+  | { mode: "link"; start: Point; link: Connector; reverse: boolean; existing: boolean; waiting?: boolean }
+  | { mode: "bend"; start: Point; link: Connector; origin: Point }
   | { mode: "pan"; fixed: Point; viewport: Viewport }
   | { mode: "pinch"; fixed: Point; distance: number; zoom: number }
-  | { mode: "move"; fixed: Point; items: BoardElement[] }
+  | { mode: "move"; fixed: Point; items: BoardElement[]; moved?: BoardElement[] }
   | { mode: "marquee"; start: Point; end: Point; initialSelection: string[] }
   | { mode: "erase"; previous: Point; ids: Set<string> }
   | { mode: "brush"; stroke: BrushStroke }
   | { mode: "draw"; kind: DrawKind; start: Point; end: Point; samples: number[] };
 
 type Props = {
+  flow: boolean;
+  dots: boolean;
   ref: Ref<CanvasControls>;
   tool: Tool;
   space: boolean;
@@ -56,7 +64,7 @@ type Props = {
 };
 
 function drawTool(tool: Tool): tool is DrawKind {
-  return tool === "pen" || tool === "rectangle" || tool === "circle" || tool === "line" || tool === "arrow";
+  return tool === "pen" || isShapeKind(tool) || tool === "line" || tool === "arrow";
 }
 
 function midpoint(a: Point, b: Point) {
@@ -74,7 +82,7 @@ function marqueeBounds(start: Point, end: Point) {
 }
 
 export default function BoardCanvas({
-  ref, tool, space, ink, eraserMode, eraserRadius, viewport, elements, selection, editing, onSelect,
+  ref, flow, dots, tool, space, ink, eraserMode, eraserRadius, viewport, elements, selection, editing, onSelect,
   onInsert, onEdit, onTransform, onErase, onBrushErase, onViewport, renderEditor,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -84,8 +92,18 @@ export default function BoardCanvas({
   const transformer = useRef<Konva.Transformer>(null);
   const pen = useRef<Konva.Line>(null);
   const arrow = useRef<Konva.Arrow>(null);
-  const box = useRef<Konva.Rect>(null);
-  const circle = useRef<Konva.Ellipse>(null);
+  const [shapePreview, setShapePreview] = useState<(Point & Size & { kind: ShapeKind }) | null>(null);
+  const [movingShape, setMovingShape] = useState<ShapeElement | null>(null);
+  const [linkPreview, setLinkPreview] = useState<Connector | null>(null);
+  const [movingLinks, setMovingLinks] = useState<Connector[] | null>(null);
+  const links = movingLinks ?? elements.filter((item) => item.kind === "connector");
+  const selectedLink = selection.length === 1 && tool === "select" && !editing
+    ? links.find((link) => link.id === selection[0]) : undefined;
+  const single = flow && selection.length === 1 && tool === "select" && !editing
+    ? elements.find((item) => item.id === selection[0]) : undefined;
+  const selectedShape = movingShape ?? (single && isShape(single) ? single : undefined);
+  const activeLink = selectedLink && (linkPreview ?? selectedLink);
+  const handle = activeLink && connectorPath(activeLink).handle;
   const brushCursor = useRef<HTMLDivElement>(null);
   const marquee = useRef<HTMLDivElement>(null);
   const nodes = useRef(new Map<string, Konva.Group>());
@@ -96,6 +114,7 @@ export default function BoardCanvas({
   const previewFrame = useRef<number>(undefined);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
   const [fonts, setFonts] = useState({ geist: "Arial, sans-serif", mono: "monospace" });
+  const handleOffset = activeLink?.label ? measureLabel(activeLink, fonts.geist, fonts.mono).height / 2 + 10 / viewport.zoom : 0;
   const [brushPreview, setBrushPreview] = useState<Map<string, Erasure[]> | null>(null);
   const brushEnabled = tool === "eraser" && eraserMode === "brush" && !space;
   const register = useCallback((id: string, node: Konva.Group | null) => {
@@ -140,8 +159,10 @@ export default function BoardCanvas({
   }, [paintCamera]);
 
   useLayoutEffect(() => {
+    const connectors = new Set(elements.filter((element) => element.kind === "connector").map(({ id }) => id));
     const selected = tool === "select" && !editing
       ? selection.flatMap((id) => {
+        if (connectors.has(id)) return [];
         const node = nodes.current.get(id);
         return node ? [node] : [];
       })
@@ -170,6 +191,13 @@ export default function BoardCanvas({
   }
 
   useImperativeHandle(ref, () => ({
+    exportImage: (name, format) => {
+      const groups = world.current?.find<Konva.Group>(".board-element") ?? [];
+      if (groups.some((group) => group.findOne(".loading-image"))) {
+        throw new Error("Aguarde o carregamento das imagens e tente de novo.");
+      }
+      return exportBoard(groups, name, format);
+    },
     zoom: (factor) => setZoom({ x: size.width / 2, y: size.height / 2 }, camera.current.zoom * factor, false),
     center: () => { paintCamera(defaultViewport); finishViewport(); },
     fit: () => { paintCamera(elements.length ? fitViewport(elements, size) : defaultViewport); finishViewport(); },
@@ -181,7 +209,9 @@ export default function BoardCanvas({
   function hidePreview() {
     if (previewFrame.current !== undefined) cancelAnimationFrame(previewFrame.current);
     previewFrame.current = undefined;
-    for (const item of [pen.current, arrow.current, box.current, circle.current]) item?.hide();
+    pen.current?.hide();
+    arrow.current?.hide();
+    setShapePreview(null);
   }
 
   function previewDrawing() {
@@ -198,17 +228,7 @@ export default function BoardCanvas({
         line?.points(pathPoints);
         line?.show();
       } else {
-        const bounds = shapeBounds(start, end, kind === "circle");
-        if (kind === "rectangle") {
-          box.current?.setAttrs(bounds);
-          box.current?.show();
-        } else {
-          circle.current?.setAttrs({
-            x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2,
-            radiusX: bounds.width / 2, radiusY: bounds.height / 2,
-          });
-          circle.current?.show();
-        }
+        setShapePreview({ kind, ...shapeBounds(start, end, kind === "circle") });
       }
     });
   }
@@ -254,6 +274,9 @@ export default function BoardCanvas({
     const active = gesture.current;
     gesture.current = null;
     pointers.current.clear();
+    setLinkPreview(null);
+    setMovingShape(null);
+    setMovingLinks(null);
     hidePreview();
     if (active?.mode === "marquee") paintMarquee(null);
     if (active?.mode === "erase") {
@@ -265,6 +288,28 @@ export default function BoardCanvas({
       transformer.current?.forceUpdate();
     }
     if (active?.mode === "pan" || active?.mode === "pinch") finishViewport();
+  }
+
+  function previewLink(active: Extract<Gesture, { mode: "link" }>, point: Point) {
+    const { link, reverse } = active;
+    const [start, end] = ends(link);
+    const fixedId = reverse ? link.target : link.source;
+    const fixed = elements.find((element) => element.id === fixedId && isShape(element));
+    const anchor = fixed && isShape(fixed) ? fixed : undefined;
+    const snap = snapPort(elements, point, reverse ? end : start, 18 / camera.current.zoom, fixedId);
+    active.link = reverse
+      ? linkFrame({ ...link, sourceSide: snap?.side }, point, end, snap?.shape, anchor)
+      : linkFrame({ ...link, targetSide: snap?.side }, start, point, anchor, snap?.shape);
+    setLinkPreview(active.link);
+  }
+
+  function updateMovingLinks(items: BoardElement[]) {
+    if (!flow) return;
+    if (items.length === 1 && isShape(items[0])) setMovingShape(items[0]);
+    if (!links.length) return;
+    const changes = new Map(items.map((item) => [item.id, item]));
+    const current = elements.map((item) => changes.get(item.id) ?? item);
+    setMovingLinks(reconnect(current).filter((item) => item.kind === "connector"));
   }
 
   function pointerDown(event: Pointer) {
@@ -288,9 +333,29 @@ export default function BoardCanvas({
     if (pointers.current.size > 1) return;
 
     const point = toWorld(screen, camera.current, size);
+    if (gesture.current?.mode === "link" && gesture.current.waiting) {
+      gesture.current.waiting = false;
+      previewLink(gesture.current, point);
+      return;
+    }
     if (space || tool === "pan" || evt.button === 1) {
       gesture.current = { mode: "pan", fixed: screen, viewport: camera.current };
       paintBrushCursor(null);
+    } else if (selectedLink && target.hasName("endpoint")) {
+      gesture.current = { mode: "link", start: point, link: selectedLink, reverse: target.id() === "start", existing: true };
+    } else if (selectedLink && handle && target.hasName("bend")) {
+      gesture.current = { mode: "bend", start: point, link: selectedLink,
+        origin: { x: selectedLink.x + handle.x, y: selectedLink.y + handle.y } };
+    } else if (selectedShape && target.hasName("port")) {
+      const side = target.id() as Side;
+      const anchor = port(selectedShape, side);
+      const link: Connector = {
+        ...frame(anchor, 1, 1), kind: "connector", points: [0, 0, 0, 0],
+        source: selectedShape.id, sourceSide: side, route: "curve",
+        tips: "end", stroke: ink.stroke, strokeWidth: ink.strokeWidth, dashed: false,
+      };
+      gesture.current = { mode: "link", start: point, link, reverse: false, existing: false };
+      previewLink(gesture.current, point);
     } else if (tool === "select") {
       const id = target.findAncestor(".board-element", true)?.id();
       if (!id) {
@@ -306,7 +371,8 @@ export default function BoardCanvas({
         : (selected ? selection : [id]);
       onSelect(ids);
       if (!ids.includes(id)) return;
-      const items = elements.filter((item) => ids.includes(item.id));
+      const items = elements.filter((item) => ids.includes(item.id)
+        && (item.kind !== "connector" || !item.source || !item.target));
       gesture.current = { mode: "move", fixed: point, items };
     } else if (tool === "eraser") {
       if (brushEnabled && world.current) {
@@ -325,6 +391,15 @@ export default function BoardCanvas({
       gesture.current = { mode: "draw", kind: tool, start: point, end: point, samples: [point.x, point.y] };
       previewDrawing();
     } else if (tool === "text" || tool === "note") {
+      if (flow && tool === "text") {
+        const id = target.findAncestor(".board-element", true)?.id();
+        const item = elements.find((element) => element.id === id);
+        if (item && (isShape(item) || item.kind === "connector")) {
+          onSelect([item.id]);
+          onEdit(labelEditor(item));
+          return;
+        }
+      }
       const note = tool === "note";
       onEdit({
         ...frame(point, note ? 200 : 280, note ? 164 : 56),
@@ -336,8 +411,18 @@ export default function BoardCanvas({
   function pointerMove(event: Pointer) {
     const screen = stage.current?.getPointerPosition();
     const active = gesture.current;
+    if (flow && host.current) {
+      const target = event.target;
+      host.current.toggleAttribute("data-port", target.hasName("port") || target.hasName("endpoint"));
+      host.current.toggleAttribute("data-bend", Boolean(selectedLink && target.hasName("bend")));
+    }
     if (brushEnabled) paintBrushCursor(screen ?? null);
-    if (!screen || !active || !pointers.current.has(event.evt.pointerId)) return;
+    if (!screen || !active) return;
+    if (active.mode === "link" && active.waiting) {
+      previewLink(active, toWorld(screen, camera.current, size));
+      return;
+    }
+    if (!pointers.current.has(event.evt.pointerId)) return;
     pointers.current.set(event.evt.pointerId, screen);
 
     if (active.mode === "pinch") {
@@ -381,14 +466,32 @@ export default function BoardCanvas({
     }
 
     const point = toWorld(screen, camera.current, size);
+    if (active.mode === "link") {
+      previewLink(active, point);
+      return;
+    }
+    if (active.mode === "bend") {
+      const [a, b] = ends(active.link);
+      const middle = midpoint(a, b);
+      const bend = { x: active.origin.x - middle.x + point.x - active.start.x,
+        y: active.origin.y - middle.y + point.y - active.start.y };
+      active.link = { ...active.link, route: active.link.route === "elbow" ? "elbow" : "curve", bend };
+      setLinkPreview(active.link);
+      return;
+    }
     if (active.mode === "brush") {
       if (active.stroke.add(point)) previewErase();
       return;
     }
     if (active.mode === "move") {
-      for (const item of active.items) {
-        nodes.current.get(item.id)?.position({ x: item.x + point.x - active.fixed.x, y: item.y + point.y - active.fixed.y });
-      }
+      const moved = active.items.map((item) => {
+        const x = item.x + (point.x - active.fixed.x);
+        const y = item.y + (point.y - active.fixed.y);
+        if (item.kind !== "connector") nodes.current.get(item.id)?.position({ x, y });
+        return { ...item, x, y };
+      });
+      active.moved = moved.filter((item, index) => item.x !== active.items[index].x || item.y !== active.items[index].y);
+      updateMovingLinks(moved);
       transformer.current?.forceUpdate();
       return;
     }
@@ -416,14 +519,24 @@ export default function BoardCanvas({
     gesture.current = null;
     if (active.mode === "pan" || active.mode === "pinch") {
       finishViewport();
+    } else if (active.mode === "link" || active.mode === "bend") {
+      const screen = stage.current?.getPointerPosition();
+      if (!screen) return;
+      const point = toWorld(screen, camera.current, size);
+      const click = Math.hypot(point.x - active.start.x, point.y - active.start.y) * camera.current.zoom < 4;
+      if (click && active.mode === "link" && !active.existing && active.waiting === undefined) {
+        active.waiting = true;
+        gesture.current = active;
+        return;
+      }
+      setLinkPreview(null);
+      if (click) return;
+      if (active.mode === "bend" || active.existing) onTransform([active.link]);
+      else onInsert(active.link);
     } else if (active.mode === "move") {
-      const moved = active.items.flatMap((item) => {
-        const node = nodes.current.get(item.id);
-        return node && (node.x() !== item.x || node.y() !== item.y)
-          ? [{ ...item, x: node.x(), y: node.y() }]
-          : [];
-      });
-      if (moved.length) onTransform(moved);
+      setMovingShape(null);
+      setMovingLinks(null);
+      if (active.moved?.length) onTransform(active.moved);
     } else if (active.mode === "marquee") {
       paintMarquee(null);
       const bounds = marqueeBounds(active.start, active.end);
@@ -446,22 +559,26 @@ export default function BoardCanvas({
       hidePreview();
       const { start, kind, samples } = active;
       const click = Math.hypot(active.end.x - start.x, active.end.y - start.y) * camera.current.zoom < 4;
-      const end = click ? { x: start.x + 120, y: start.y + (kind === "rectangle" ? 80 : 0) } : active.end;
-      if (kind === "rectangle" || kind === "circle") {
+      if (isShapeKind(kind)) {
+        const width = flow ? (shapes[kind].aspect === 1 ? 112 : 160) : 120;
+        const height = width / (shapes[kind].aspect ?? 1.5);
+        const end = click ? { x: start.x + width, y: start.y + height } : active.end;
         const bounds = shapeBounds(start, end, kind === "circle");
         onInsert({ ...frame({ x: bounds.x, y: bounds.y }, bounds.width, bounds.height), kind,
           stroke: ink.stroke, strokeWidth: ink.strokeWidth, fill: ink.fill });
       } else {
         if (kind === "pen" && samples.length === 2) samples.push(start.x + 0.01, start.y);
-        onInsert(makePath(kind, kind === "pen" ? samples : [start.x, start.y, end.x, end.y], ink.stroke, ink.strokeWidth));
+        const end = click ? { x: start.x + 120, y: start.y } : active.end;
+        const path = makePath(kind, kind === "pen" ? samples : [start.x, start.y, end.x, end.y], ink.stroke, ink.strokeWidth);
+        onInsert(kind === "pen" ? { ...path, opacity: ink.opacity } : path);
       }
     }
   }
 
-  function endTransform() {
+  function transformSelection(preview: boolean) {
     const changed: BoardElement[] = [];
     for (const item of elements) {
-      if (!selection.includes(item.id)) continue;
+      if (!selection.includes(item.id) || item.kind === "connector") continue;
       const node = nodes.current.get(item.id);
       if (!node) continue;
       const scaleX = node.scaleX();
@@ -470,16 +587,19 @@ export default function BoardCanvas({
       const next = { ...item, x: node.x(), y: node.y(), rotation: node.rotation(),
         width: Math.max(1, item.width * scaleX), height: Math.max(1, item.height * scaleY) };
       if (isText(next)) next.fontSize = Math.max(8, next.fontSize * scaleY);
-      node.scale({ x: 1, y: 1 });
+      if (!preview) node.scale({ x: 1, y: 1 });
       changed.push(next);
     }
+    if (preview) return updateMovingLinks(changed);
+    setMovingShape(null);
+    setMovingLinks(null);
     if (changed.length) onTransform(changed);
   }
 
   return (
-    <div ref={host} className={styles.board} data-tool={space ? "pan" : tool} data-brush={brushEnabled ? "" : undefined} tabIndex={0}
+    <div ref={host} className={styles.board} data-dots={dots} data-tool={space ? "pan" : isShapeKind(tool) ? "shape" : tool} data-linking={linkPreview ? "" : undefined} data-brush={brushEnabled ? "" : undefined} tabIndex={0}
       onPointerLeave={() => paintBrushCursor(null)}
-      aria-label="Canvas da Whiteboard" onContextMenu={(event) => event.preventDefault()}>
+      aria-label={flow ? "Canvas do Flowchart" : "Canvas da Whiteboard"} onContextMenu={(event) => event.preventDefault()}>
       {size.width > 0 && size.height > 0 && (
         <Stage ref={stage} width={size.width} height={size.height}
           onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp}
@@ -489,6 +609,7 @@ export default function BoardCanvas({
             const id = event.target.findAncestor(".board-element", true)?.id();
             const element = elements.find((item) => item.id === id);
             if (element && isText(element)) onEdit(element);
+            if (flow && element && (isShape(element) || element.kind === "connector")) onEdit(labelEditor(element));
           }}
           onWheel={(event) => {
             event.evt.preventDefault();
@@ -500,21 +621,55 @@ export default function BoardCanvas({
             setZoom(point, camera.current.zoom * Math.exp(-delta * 0.0025), true);
           }}>
           <Layer ref={world}>
-            {elements.map((element) => (
+            {links.map((link) => (
+              <BoardElementNode key={link.id} element={linkPreview?.id === link.id ? linkPreview : link}
+                editing={editing?.id === link.id} {...fonts} brush={brushPreview?.get(link.id)} register={register} />
+            ))}
+            {elements.filter((item) => item.kind !== "connector").map((element) => (
               <BoardElementNode key={element.id} element={element} editing={editing?.id === element.id}
                 {...fonts} brush={brushPreview?.get(element.id)} register={register} />
             ))}
-            <Transformer ref={transformer} rotateEnabled flipEnabled={false} padding={3} anchorSize={9}
+            {activeLink && ends(activeLink).map((point, index) =>
+              <Circle key={index} {...point} name="endpoint" id={index ? "end" : "start"}
+                radius={5 / viewport.zoom} fill="white" stroke="#536aff" strokeWidth={2 / viewport.zoom}
+                hitStrokeWidth={12 / viewport.zoom} />
+            )}
+            {activeLink && handle && <Circle x={activeLink.x + handle.x} y={activeLink.y + handle.y + handleOffset} name="bend"
+              radius={5 / viewport.zoom} fill="#536aff" stroke="white" strokeWidth={1.5 / viewport.zoom}
+              hitStrokeWidth={12 / viewport.zoom} />}
+            <Transformer ref={transformer} rotateEnabled={!flow} flipEnabled={false} padding={3} anchorSize={9}
               borderStroke="#536aff" anchorStroke="#536aff" anchorFill="#ffffff" anchorCornerRadius={2}
-              onTransformEnd={endTransform}
+              onTransform={flow ? () => transformSelection(true) : undefined} onTransformEnd={() => transformSelection(false)}
               boundBoxFunc={(previous, next) => next.width < Math.min(6, previous.width) || next.height < Math.min(6, previous.height) ? previous : next} />
+            {selectedShape && !linkPreview && sides.map((side) => (
+              <Circle key={side} {...port(selectedShape, side, 21 / viewport.zoom)} name="port" id={side}
+                radius={5.5 / viewport.zoom} fill="#536aff" stroke="white" strokeWidth={1.5 / viewport.zoom}
+                hitStrokeWidth={12 / viewport.zoom} />
+            ))}
           </Layer>
           <Layer ref={preview} listening={false}>
-            <Line ref={pen} visible={false} stroke={ink.stroke} strokeWidth={ink.strokeWidth} lineCap="round" lineJoin="round" />
+            {linkPreview && !selectedLink && <Group x={linkPreview.x} y={linkPreview.y}>
+              <ConnectorArrow link={linkPreview} />
+            </Group>}
+            {linkPreview && elements.map((item) => {
+              if (!isShape(item) || (item.id !== linkPreview.source && item.id !== linkPreview.target)) return null;
+              const side = item.id === linkPreview.source ? linkPreview.sourceSide : linkPreview.targetSide;
+              return <Group key={item.id}>
+                <Group x={item.x} y={item.y} opacity={0.4}>
+                  <ShapeOutline {...item} stroke="#536aff" strokeWidth={5 / viewport.zoom} fill="transparent" />
+                </Group>
+                {sides.map((candidate) => (
+                  <Circle key={candidate} {...port(item, candidate)} radius={(candidate === side ? 5 : 3.5) / viewport.zoom}
+                    fill={candidate === side ? "#536aff" : "white"} stroke="#536aff" strokeWidth={1.5 / viewport.zoom} />
+                ))}
+              </Group>;
+            })}
+            {shapePreview && <Group x={shapePreview.x} y={shapePreview.y}>
+              <ShapeOutline {...shapePreview} stroke={ink.stroke} fill={ink.fill} strokeWidth={ink.strokeWidth} />
+            </Group>}
+            <Line ref={pen} visible={false} opacity={tool === "pen" ? ink.opacity : 1} stroke={ink.stroke} strokeWidth={ink.strokeWidth} lineCap="round" lineJoin="round" />
             <Arrow ref={arrow} visible={false} stroke={ink.stroke} fill={ink.stroke} strokeWidth={ink.strokeWidth}
               pointerLength={Math.max(9, ink.strokeWidth * 2.5)} pointerWidth={Math.max(9, ink.strokeWidth * 2.5)} />
-            <Rect ref={box} visible={false} stroke={ink.stroke} fill={ink.fill} strokeWidth={ink.strokeWidth} />
-            <Ellipse ref={circle} visible={false} stroke={ink.stroke} fill={ink.fill} strokeWidth={ink.strokeWidth} />
           </Layer>
         </Stage>
       )}

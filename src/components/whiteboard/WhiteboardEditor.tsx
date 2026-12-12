@@ -4,15 +4,17 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useRef, useState, type ChangeEvent } from "react";
-import { maxProjectName, newWhiteboardName } from "@/lib/project-types";
+import { boardNames, maxProjectName, projectType, type BoardType } from "@/lib/project-types";
 import ProjectMenu from "@/app/dashboard/ProjectMenu";
 import BoardCanvas, { type CanvasControls, type DrawingStyle } from "./BoardCanvas";
-import BoardToolbar, { BoardProperties, Icon, IconButton, tools } from "./BoardToolbar";
+import BoardToolbar, { BoardProperties, Icon, IconButton, boardTools } from "./BoardToolbar";
+import { duplicateSelection, labelEditor, reconnect } from "./flowchart";
+import type { ExportFormat } from "./exportBoard";
 import BoardTextEditor from "./BoardTextEditor";
 import { fitTextHeight } from "./BoardElementNode";
 import { brushRadii, type EraserMode } from "./brushEraser";
 import { importImage } from "./importImage";
-import { isText, sameViewport, type BoardElement, type BoardSnapshot, type Erasure, type TextElement, type Tool, type Viewport } from "./model";
+import { isShape, isText, sameViewport, type BoardElement, type BoardSnapshot, type Erasure, type PenMode, type TextElement, type Tool, type Viewport } from "./model";
 import { defaultTextFormat } from "./textFormat";
 import { useBoardHistory } from "./useBoardHistory";
 import { useBoardSave } from "./useBoardSave";
@@ -31,14 +33,19 @@ function isEditingTarget(target: EventTarget | null) {
     && Boolean(target.closest("input, textarea, select, dialog") || target.isContentEditable);
 }
 
-export default function WhiteboardEditor({ initial, version, projectId, owner }: {
+export default function WhiteboardEditor({ initial, version, projectId, owner, type }: {
+  type: BoardType;
   initial: BoardSnapshot;
   version: string | null;
   projectId: string;
   owner: string;
 }) {
   const router = useRouter();
-  const save = useBoardSave(projectId, owner, initial, version);
+  const flow = type === "flowchart";
+  const model = projectType(type);
+  const tools = boardTools(flow);
+  const save = useBoardSave(projectId, owner, initial, version, type);
+  const [dots, setDots] = useState(save.start.document.dots !== false);
   const history = useBoardHistory(save.start.document.elements, (elements) => {
     save.change((snapshot) => ({ ...snapshot, document: { ...snapshot.document, elements } }));
   });
@@ -46,8 +53,12 @@ export default function WhiteboardEditor({ initial, version, projectId, owner }:
   const [tool, setTool] = useState<Tool>("select");
   const [selection, setSelection] = useState<string[]>([]);
   const [editing, setEditing] = useState<TextElement | null>(null);
-  const [ink, setInk] = useState<DrawingStyle>({ stroke: "#536aff", strokeWidth: 3, fill: "transparent", color: "#171717",
+  const [penMode, setPenMode] = useState<PenMode>("pen");
+  const [marker, setMarker] = useState({ stroke: "#ffce33", strokeWidth: 18, opacity: 0.36 });
+  const [ink, setInk] = useState<DrawingStyle>({ opacity: 1, stroke: "#536aff", strokeWidth: flow ? 2 : 3, fill: flow ? "#ffffff" : "transparent", color: "#171717",
     fontSize: 24, format: defaultTextFormat });
+  const highlighting = tool === "pen" && penMode === "highlighter";
+  const activeInk = highlighting ? { ...ink, ...marker } : ink;
   const [eraserMode, setEraserMode] = useState<EraserMode>("object");
   const [eraserRadius, setEraserRadius] = useState(brushRadii.initial);
   const [name, setName] = useState(save.start.name);
@@ -63,7 +74,23 @@ export default function WhiteboardEditor({ initial, version, projectId, owner }:
 
   const selected = history.elements.filter((element) => selection.includes(element.id));
   const importing = pendingImages > 0;
-  const selectedText = selected.length === 1 && isText(selected[0]) ? selected[0] : null;
+  const single = selected.length === 1 ? selected[0] : null;
+  const selectedText = single && isText(single) ? single
+    : flow && single && (isShape(single) || single.kind === "connector") ? labelEditor(single) : null;
+
+  function toggleDots() {
+    setDots(!dots);
+    save.change((snapshot) => ({ ...snapshot, document: { ...snapshot.document, dots: !dots } }));
+  }
+
+  async function download(format: ExportFormat) {
+    setImageError("");
+    try {
+      await canvas.current?.exportImage(name, format);
+    } catch (error) {
+      setImageError(error instanceof Error ? error.message : "Não foi possível exportar a imagem.");
+    }
+  }
 
   function changeTool(next: Tool) {
     canvas.current?.cancel();
@@ -85,11 +112,17 @@ export default function WhiteboardEditor({ initial, version, projectId, owner }:
 
   function transform(changed: BoardElement[]) {
     const revisions = new Map(changed.map((element) => [element.id, element]));
-    history.commit((items) => items.map((element) => revisions.get(element.id) ?? element));
+    history.commit((items) => {
+      const next = items.map((element) => revisions.get(element.id) ?? element);
+      return flow ? reconnect(next) : next;
+    });
   }
 
   function erase(ids: Set<string>) {
-    history.commit((items) => items.filter((element) => !ids.has(element.id)));
+    history.commit((items) => {
+      const next = items.filter((element) => !ids.has(element.id));
+      return flow ? reconnect(next) : next;
+    });
     setSelection((current) => current.filter((id) => !ids.has(id)));
   }
 
@@ -102,7 +135,7 @@ export default function WhiteboardEditor({ initial, version, projectId, owner }:
 
   function duplicate() {
     if (!selected.length) return;
-    const duplicates = selected.map((element) => ({ ...element, id: crypto.randomUUID(), x: element.x + 20, y: element.y + 20 }));
+    const duplicates = duplicateSelection(history.elements, new Set(selection));
     history.commit((items) => [...items, ...duplicates]);
     setSelection(duplicates.map(({ id }) => id));
   }
@@ -141,6 +174,13 @@ export default function WhiteboardEditor({ initial, version, projectId, owner }:
     setEditing(null);
     if (!original) {
       if (element.text.trim() || element.kind === "note") insert(fitTextHeight(element));
+      return;
+    }
+    if (isShape(original) || original.kind === "connector") {
+      setTool("select");
+      const { text, fontSize, color, format } = element;
+      const label = text.trim() ? { text, fontSize, color, format } : undefined;
+      transform([{ ...original, label }]);
       return;
     }
     if (isText(original) && (original.text !== element.text || original.format !== element.format
@@ -195,7 +235,8 @@ export default function WhiteboardEditor({ initial, version, projectId, owner }:
     const key = event.key.toLowerCase();
     const command = event.ctrlKey || event.metaKey;
     if (key === "escape") {
-      canvas.current?.cancel();
+      if (document.querySelector(":popover-open")) return;
+      changeTool("select");
       setSelection([]);
       return;
     }
@@ -264,38 +305,55 @@ export default function WhiteboardEditor({ initial, version, projectId, owner }:
         <header className={styles.header}>
           <div className={styles.identity} data-board-corner="title">
             <IconButton icon="back" label="Voltar ao dashboard" disabled={leaving || importing} onClick={() => { void leave(); }} />
-            <Image className={styles.projectIcon} src="/icons/Main/Models/whiteboard.svg" width={33} height={32} alt="" />
+            <Image className={styles.projectIcon} src={model.icon} width={33} height={32} alt="" />
             <div className={styles.projectTitle}>
-              <span>Whiteboard</span>
+              <span>{model.label}</span>
               <input aria-label="Nome do projeto" ref={nameInput} value={name} disabled={leaving}
                 maxLength={maxProjectName} onChange={(event) => changeName(event.target.value)}
-                onBlur={() => changeName(name.trim() || lastName.current || newWhiteboardName)}
+                onBlur={() => changeName(name.trim() || lastName.current || boardNames[type])}
                 onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} />
             </div>
           </div>
-          <div className={styles.headerActions} data-board-corner="actions">
-            <span className={styles.saveStatus} data-status={save.status} role="status">
-              {save.status === "saved" && <Icon name="check" />}
-              {saveText[save.status]}
-            </span>
-            <IconButton icon="help" label="Atalhos da Whiteboard" onClick={() => help.current?.showModal()} />
-            <ProjectMenu id={projectId} name={name.trim() || newWhiteboardName} owner={owner}
-              onRename={() => { nameInput.current?.focus(); nameInput.current?.select(); }}
-              afterDelete={() => {
-                save.forgetDraft();
-                router.replace("/dashboard/projects");
-              }} />
+          <div className={styles.actionGroup} data-board-corner="actions">
+            <div className={styles.headerActions}>
+              <span className={styles.saveStatus} data-status={save.status} role="status">
+                {save.status === "saved" && <Icon name="check" />}
+                {saveText[save.status]}
+              </span>
+              <IconButton icon="help" label={flow ? "Atalhos do Flowchart" : "Atalhos da Whiteboard"} onClick={() => help.current?.showModal()} />
+              <ProjectMenu id={projectId} name={name.trim() || boardNames[type]} owner={owner} dots={dots} onToggleDots={toggleDots}
+                onRename={() => { nameInput.current?.focus(); nameInput.current?.select(); }}
+                afterDelete={() => {
+                  save.forgetDraft();
+                  router.replace("/dashboard/projects");
+                }} />
+            </div>
+            <details className={styles.export}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+              }}
+              onKeyDown={(event) => { if (event.key === "Escape") event.currentTarget.open = false; }}>
+              <summary aria-label="Exportar imagem" title="Exportar imagem"><Icon name="download" /><span>Exportar</span></summary>
+              <div>{(["png", "jpg"] as const).map((format) =>
+                <button className={styles.textButton} type="button" key={format} disabled={importing}
+                  onClick={(event) => {
+                    event.currentTarget.closest("details")?.removeAttribute("open");
+                    void download(format);
+                  }}>Exportar em {format.toUpperCase()}</button>
+              )}</div>
+            </details>
           </div>
         </header>
-        <BoardToolbar tool={tool} onTool={changeTool} canUndo={history.canUndo} canRedo={history.canRedo}
-          undo={undo} redo={redo} importing={importing} eraserMode={eraserMode} onEraserMode={(mode) => {
+        <BoardToolbar flow={flow} tool={tool} onTool={changeTool} canUndo={history.canUndo} canRedo={history.canRedo}
+          undo={undo} redo={redo} importing={importing} penMode={penMode} onPenMode={setPenMode}
+          eraserMode={eraserMode} onEraserMode={(mode) => {
             canvas.current?.cancel();
             setEraserMode(mode);
           }} />
         <div className={styles.panels}>
           {(imageError || save.status === "error" || save.status === "conflict" || save.draftError) && (
             <div className={styles.notice} role="alert">
-              {imageError && <span>{imageError}</span>}
+              {imageError && <><span>{imageError}</span><button type="button" onClick={() => setImageError("")}>Fechar</button></>}
               {save.status === "error" && <><span>Não foi possível salvar no Supabase.</span>
                 <button type="button" onClick={() => { void save.flush(); }}>Tentar novamente</button>
                 {!save.draftError && <Link href="/dashboard" prefetch={false}>Voltar com rascunho</Link>}</>}
@@ -307,9 +365,12 @@ export default function WhiteboardEditor({ initial, version, projectId, owner }:
               {save.draftError && <span>O navegador não conseguiu guardar o rascunho local.</span>}
             </div>
           )}
-          <BoardProperties tool={tool} ink={ink} selection={tool === "select" ? selected : []}
+          <BoardProperties flow={flow} tool={tool} ink={activeInk} selection={tool === "select" ? selected : []}
             editing={editing} eraserMode={eraserMode} eraserRadius={eraserRadius} onEraserRadius={setEraserRadius}
-            onInk={(option) => setInk((current) => ({ ...current, ...option }))}
+            onInk={(option) => {
+              if (highlighting) setMarker((current) => ({ ...current, ...option }));
+              else setInk((current) => ({ ...current, ...option }));
+            }}
             onElement={(element) => {
               if (editing && isText(element)) setEditing(element);
               else transform([isText(element) ? fitTextHeight(element) : element]);
@@ -328,7 +389,7 @@ export default function WhiteboardEditor({ initial, version, projectId, owner }:
         </div>
       </div>
       <section className={styles.canvasShell} aria-label="Área de trabalho" aria-busy={importing}>
-        <BoardCanvas ref={canvas} tool={tool} space={space} ink={ink} viewport={viewport}
+        <BoardCanvas ref={canvas} flow={flow} dots={dots} tool={tool} space={space} ink={activeInk} viewport={viewport}
           elements={history.elements} selection={selection} editing={editing} eraserMode={eraserMode} eraserRadius={eraserRadius}
           onSelect={setSelection} onInsert={insert} onEdit={setEditing} onTransform={transform}
           onErase={erase} onBrushErase={applyBrushErase} onViewport={changeViewport}
@@ -341,7 +402,7 @@ export default function WhiteboardEditor({ initial, version, projectId, owner }:
       <input type="file" ref={fileInput} hidden accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
         aria-label="Arquivo de imagem" onChange={pickImage} />
       <dialog ref={help} className={styles.help} aria-labelledby="whiteboard-shortcuts">
-        <h2 id="whiteboard-shortcuts">Atalhos da Whiteboard</h2>
+        <h2 id="whiteboard-shortcuts">{flow ? "Atalhos do Flowchart" : "Atalhos da Whiteboard"}</h2>
         <dl>
           {tools.map(({ label, key }) => <div key={key}><dt>{label}</dt><dd><kbd>{key}</kbd></dd></div>)}
           <div><dt>Mover quadro temporariamente</dt><dd><kbd>Espaço</kbd></dd></div>
@@ -349,7 +410,11 @@ export default function WhiteboardEditor({ initial, version, projectId, owner }:
           <div><dt>Adicionar ou remover da seleção</dt><dd><kbd>Shift + clique</kbd></dd></div>
           <div><dt>Selecionar tudo</dt><dd><kbd>Ctrl/⌘ + A</kbd></dd></div>
           <div><dt>Colar imagem</dt><dd><kbd>Ctrl/⌘ + V</kbd></dd></div>
-          <div><dt>Editar texto ou nota</dt><dd><kbd>Duplo clique</kbd></dd></div>
+          {flow && <>
+            <div><dt>Conectar formas</dt><dd>Arraste um ponto azul até outra forma</dd></div>
+            <div><dt>Ajustar conexão</dt><dd>Arraste o ponto central ou as pontas</dd></div>
+          </>}
+          <div><dt>{flow ? "Editar texto, forma ou conexão" : "Editar texto ou nota"}</dt><dd><kbd>Duplo clique</kbd></dd></div>
           <div><dt>Concluir edição de texto</dt><dd><kbd>Ctrl/⌘ + Enter</kbd></dd></div>
           <div><dt>Negrito, itálico e sublinhado</dt><dd><kbd>Ctrl/⌘ + B / I / U</kbd></dd></div>
           <div><dt>Desfazer / refazer</dt><dd><kbd>Ctrl/⌘ + Z / Shift + Z</kbd></dd></div>

@@ -24,10 +24,11 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
   }
   if (!project) notFound();
 
-  if (project.type === "whiteboard") {
+  const isBoard = project.type === "whiteboard" || project.type === "flowchart";
+  if (isBoard) {
     const document = readBoard(project.content);
     if (document) {
-      return <WhiteboardLoader key={project.id} initial={{ name: project.name, document }}
+      return <WhiteboardLoader key={project.id} type={project.type} initial={{ name: project.name, document }}
         version={project.updated_at} projectId={project.id} owner={userId} />;
     }
   }
@@ -46,7 +47,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
         </span>
         <ProjectMenu id={project.id} name={project.name} owner={userId} />
       </div>
-      {project.type === "whiteboard" && <p className={styles.projectMessage} role="alert">Esta Whiteboard usa um formato de conteúdo incompatível.</p>}
+      {isBoard && <p className={styles.projectMessage} role="alert">Este projeto usa um formato de conteúdo incompatível.</p>}
       <Link className={styles.pagination} href="/dashboard/projects">← Voltar para Projects</Link>
     </DashboardFrame>
   );

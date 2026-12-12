@@ -5,7 +5,7 @@ import { listProjects } from "@/lib/projects";
 import { getAccountSession } from "@/lib/account";
 import { newProjectTypes } from "@/lib/project-types";
 import DashboardFrame from "./DashboardFrame";
-import NewWhiteboardButton from "./NewWhiteboardButton";
+import NewBoardButton from "./NewBoardButton";
 import ProjectList from "./ProjectList";
 import styles from "./dashboard.module.css";
 
@@ -33,11 +33,11 @@ export default async function DashboardPage({ searchParams }: {
       <section className={styles.newProject} aria-labelledby="new-project-heading">
         <h2 id="new-project-heading" className={styles.sectionHeading} lang="en">Start a New Project</h2>
         <ul className={styles.models}>
-          {newProjectTypes.map(({ label, icon, width, height }) => {
+          {newProjectTypes.map(({ type, label, icon, width, height }) => {
             const art = <div className={styles.modelIcon}><Image src={icon} alt="" width={width} height={height} /></div>;
             return (
               <li key={label}>
-                {label === "Whiteboard" ? <NewWhiteboardButton>{art}</NewWhiteboardButton> : (
+                {type !== "document" ? <NewBoardButton type={type}>{art}</NewBoardButton> : (
                   <div className={styles.model}>{art}<span>{label}</span></div>
                 )}
               </li>
